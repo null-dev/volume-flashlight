@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -36,9 +37,15 @@ class FlashlightService : Service() {
     private lateinit var flashlightManager: FlashlightManager
     private val vibrator by lazy { getSystemService(Vibrator::class.java) }
     private val powerManager by lazy { getSystemService(PowerManager::class.java) }
+    private val audioManager by lazy { getSystemService(AudioManager::class.java) }
 
     @Volatile private var inputEventService: IInputEventService? = null
     @Volatile private var shizukuBound = false
+    @Volatile private var savedVolume = -1
+    @Volatile private var volumeExpiresAt = 0L
+    @Volatile private var longPressOccurred = false
+    @Volatile private var restoring = false
+    private var restoreThread: Thread? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -50,17 +57,33 @@ class FlashlightService : Service() {
     }
 
     private val callback = object : IInputEventCallback.Stub() {
-        override fun onVolumeKeyDown() = Unit
+        override fun onVolumeKeyDown() {
+            longPressOccurred = false
+            if (savedVolume < 0 || System.currentTimeMillis() > volumeExpiresAt) {
+                savedVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            }
+        }
 
-        override fun onVolumeKeyUp() = Unit
+        override fun onVolumeKeyUp() {
+            stopVolumeRestore()
+            if (longPressOccurred) {
+                restoreSavedVolume()
+                volumeExpiresAt = System.currentTimeMillis() + 1_000L
+            } else {
+                savedVolume = -1
+                volumeExpiresAt = 0L
+            }
+        }
 
         override fun onVolumeLongPress() {
             if (isScreenInteractive()) return
+            longPressOccurred = true
             flashlightManager.toggle()
             vibrator.vibrate(
                 VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE),
                 VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ACCESSIBILITY)
             )
+            startVolumeRestore()
         }
     }
 
@@ -172,12 +195,38 @@ class FlashlightService : Service() {
     }
 
     private fun disconnectShizuku(destroy: Boolean) {
+        stopVolumeRestore()
         try { inputEventService?.stopListening() } catch (_: RemoteException) {}
         inputEventService = null
         if (shizukuBound) {
             try { Shizuku.unbindUserService(userServiceArgs, serviceConnection, destroy) } catch (_: Exception) {}
             shizukuBound = false
         }
+    }
+
+    private fun startVolumeRestore() {
+        stopVolumeRestore()
+        restoring = true
+        restoreThread = Thread {
+            while (restoring) {
+                restoreSavedVolume()
+                try { Thread.sleep(VOLUME_RESTORE_INTERVAL_MS) } catch (_: InterruptedException) { break }
+            }
+        }.also {
+            it.isDaemon = true
+            it.start()
+        }
+    }
+
+    private fun stopVolumeRestore() {
+        restoring = false
+        restoreThread?.interrupt()
+        restoreThread = null
+    }
+
+    private fun restoreSavedVolume() {
+        val vol = savedVolume
+        if (vol >= 0) audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0)
     }
 
     private fun isFeatureEnabled(): Boolean {
@@ -197,5 +246,6 @@ class FlashlightService : Service() {
 
         private const val CHANNEL_ID      = "flashlight_service"
         private const val NOTIFICATION_ID = 1
+        private const val VOLUME_RESTORE_INTERVAL_MS = 25L
     }
 }
