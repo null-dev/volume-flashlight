@@ -51,7 +51,7 @@ class VolumeButtonAccessibilityService : AccessibilityService() {
                 if (event.repeatCount == 0) {
                     volumeDownHeld = true
                     longPressTriggered = false
-                    handler.postDelayed(longPressRunnable, LONG_PRESS_MS)
+                    handler.postDelayed(longPressRunnable, VolumeButtonShortcut.LONG_PRESS_MS)
                 }
                 return true
             }
@@ -75,9 +75,5 @@ class VolumeButtonAccessibilityService : AccessibilityService() {
             VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE),
             VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ACCESSIBILITY)
         )
-    }
-
-    companion object {
-        private const val LONG_PRESS_MS = 500L
     }
 }

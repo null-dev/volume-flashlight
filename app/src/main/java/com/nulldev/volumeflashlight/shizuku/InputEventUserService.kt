@@ -5,6 +5,7 @@ import android.util.Log
 import com.nulldev.volumeflashlight.IEvdevEventCallback
 import com.nulldev.volumeflashlight.IInputEventCallback
 import com.nulldev.volumeflashlight.IInputEventService
+import com.nulldev.volumeflashlight.VolumeButtonShortcut
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -14,7 +15,7 @@ import java.nio.ByteOrder
 /**
  * Runs inside the Shizuku privileged process (as shell user).
  * Opens the evdev device for the volume buttons and fires [IInputEventCallback.onVolumeLongPress]
- * when volume-down is held for at least [LONG_PRESS_MS] milliseconds.
+ * when volume-down is held for at least [VolumeButtonShortcut.LONG_PRESS_MS] milliseconds.
  *
  * Reading is done on a dedicated thread that blocks on read() — no polling, no wakelock.
  */
@@ -139,12 +140,12 @@ class InputEventUserService : IInputEventService.Stub() {
 
                 if (type == EV_KEY && code == KEY_VOLUMEDOWN) {
                     when (value) {
-                        1 -> { // key down — start a timer; fire after LONG_PRESS_MS if still held
+                        1 -> { // key down — start a timer; fire after the shared threshold if still held
                             longPressTimer?.interrupt()
                             try { callback?.onVolumeKeyDown() } catch (_: Exception) {}
                             longPressTimer = Thread {
                                 try {
-                                    Thread.sleep(LONG_PRESS_MS)
+                                    Thread.sleep(VolumeButtonShortcut.LONG_PRESS_MS)
                                     try { callback?.onVolumeLongPress() } catch (_: Exception) {}
                                 } catch (_: InterruptedException) {}
                             }.also { it.isDaemon = true; it.start() }
@@ -235,6 +236,5 @@ class InputEventUserService : IInputEventService.Stub() {
         private const val TAG            = "InputEventUserService"
         private const val EV_KEY        = 1
         private const val KEY_VOLUMEDOWN = 114
-        private const val LONG_PRESS_MS  = 500L
     }
 }
