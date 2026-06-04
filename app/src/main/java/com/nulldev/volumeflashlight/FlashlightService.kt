@@ -4,14 +4,17 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.media.AudioManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.RemoteException
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -20,11 +23,11 @@ import com.nulldev.volumeflashlight.shizuku.InputEventUserService
 import rikka.shizuku.Shizuku
 
 /**
- * Foreground service that owns the Shizuku UserService binding and the flashlight.
+ * Foreground service that owns the screen-off Shizuku UserService binding.
  *
  * Lifecycle:
- *  - Started by MainActivity after Shizuku permission is confirmed.
- *  - Binds to [InputEventUserService] (running in Shizuku's privileged process).
+ *  - Started by MainActivity when the feature is enabled and Shizuku is available.
+ *  - Binds to [InputEventUserService] only while the screen is off.
  *  - On [IInputEventCallback.onVolumeLongPress], toggles the torch.
  *  - On stop, unregisters the callback and destroys the UserService.
  */
@@ -32,58 +35,32 @@ class FlashlightService : Service() {
 
     private lateinit var flashlightManager: FlashlightManager
     private val vibrator by lazy { getSystemService(Vibrator::class.java) }
-    private val audioManager by lazy { getSystemService(AudioManager::class.java) }
+    private val powerManager by lazy { getSystemService(PowerManager::class.java) }
 
     @Volatile private var inputEventService: IInputEventService? = null
-    @Volatile private var savedVolume = -1
-    @Volatile private var volumeExpiresAt = 0L
-    @Volatile private var longPressOccurred = false
-    @Volatile private var restoring = false
-    private var restoreThread: Thread? = null
+    @Volatile private var shizukuBound = false
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_ON,
+                Intent.ACTION_SCREEN_OFF -> updateInputSource()
+            }
+        }
+    }
 
     private val callback = object : IInputEventCallback.Stub() {
-        override fun onVolumeKeyDown() {
-            longPressOccurred = false
-            // Reuse the saved volume if we're within 1s of a preceding long-press release,
-            // so that rapid repeated presses don't accumulate drift.
-            if (savedVolume < 0 || System.currentTimeMillis() > volumeExpiresAt) {
-                savedVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            }
-        }
+        override fun onVolumeKeyDown() = Unit
 
-        override fun onVolumeKeyUp() {
-            restoring = false
-            restoreThread?.interrupt()
-            restoreThread = null
-            if (longPressOccurred) {
-                // Final restore to close any last-moment timing gap.
-                val vol = savedVolume
-                if (vol >= 0) audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0)
-                // Keep the saved volume live for 1s so the next press can reuse it.
-                volumeExpiresAt = System.currentTimeMillis() + 1_000L
-            } else {
-                // Short press: volume change was intentional — discard the snapshot.
-                savedVolume = -1
-                volumeExpiresAt = 0L
-            }
-        }
+        override fun onVolumeKeyUp() = Unit
 
         override fun onVolumeLongPress() {
-            longPressOccurred = true
+            if (isScreenInteractive()) return
             flashlightManager.toggle()
             vibrator.vibrate(
                 VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE),
                 VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ACCESSIBILITY)
             )
-            // Continuously restore the saved volume until the key is released.
-            restoring = true
-            restoreThread = Thread {
-                val vol = savedVolume
-                while (restoring && vol >= 0) {
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0)
-                    try { Thread.sleep(25) } catch (_: InterruptedException) { break }
-                }
-            }.also { it.isDaemon = true; it.start() }
         }
     }
 
@@ -123,14 +100,21 @@ class FlashlightService : Service() {
         isRunning = true
         flashlightManager = FlashlightManager(this)
         startForegroundWithNotification()
-        connectShizuku()
+        registerReceiver(
+            screenReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }
+        )
+        updateInputSource()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
-        try { inputEventService?.stopListening() } catch (_: RemoteException) {}
-        try { Shizuku.unbindUserService(userServiceArgs, serviceConnection, true) } catch (_: Exception) {}
+        try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
+        disconnectShizuku(destroy = true)
         flashlightManager.release()
     }
 
@@ -157,7 +141,20 @@ class FlashlightService : Service() {
         }
     }
 
+    private fun updateInputSource() {
+        if (!isFeatureEnabled()) {
+            stopSelf()
+            return
+        }
+        if (isScreenInteractive()) {
+            disconnectShizuku(destroy = false)
+        } else {
+            connectShizuku()
+        }
+    }
+
     private fun connectShizuku() {
+        if (shizukuBound) return
         if (!Shizuku.pingBinder()) {
             stopSelf()
             return
@@ -168,15 +165,33 @@ class FlashlightService : Service() {
         }
         try {
             Shizuku.bindUserService(userServiceArgs, serviceConnection)
+            shizukuBound = true
         } catch (_: Exception) {
             stopSelf()
         }
     }
 
+    private fun disconnectShizuku(destroy: Boolean) {
+        try { inputEventService?.stopListening() } catch (_: RemoteException) {}
+        inputEventService = null
+        if (shizukuBound) {
+            try { Shizuku.unbindUserService(userServiceArgs, serviceConnection, destroy) } catch (_: Exception) {}
+            shizukuBound = false
+        }
+    }
+
+    private fun isFeatureEnabled(): Boolean {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .getBoolean(PREF_ENABLED, false)
+    }
+
+    private fun isScreenInteractive(): Boolean = powerManager.isInteractive
+
     companion object {
         @Volatile var isRunning = false
 
         const val PREFS_NAME        = "app_prefs"
+        const val PREF_ENABLED      = "enabled"
         const val PREF_INPUT_DEVICE = "selected_input_device"
         const val PREF_AUTO_START   = "auto_start"
 

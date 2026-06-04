@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.TextView
@@ -18,19 +19,23 @@ import com.nulldev.volumeflashlight.shizuku.InputEventUserService
 import rikka.shizuku.Shizuku
 
 /**
- * Minimal UI: shows Shizuku/service status and a single Start/Stop toggle.
- * All persistent work lives in [FlashlightService]; this Activity can be destroyed freely.
+ * Minimal UI: shows accessibility/Shizuku status and a single Start/Stop toggle.
+ * Persistent screen-off work lives in [FlashlightService]; screen-on key filtering lives
+ * in [VolumeButtonAccessibilityService].
  */
 class MainActivity : Activity() {
 
+    private lateinit var tvAccessibilityStatus: TextView
     private lateinit var tvShizukuStatus: TextView
     private lateinit var tvServiceStatus: TextView
     private lateinit var btnToggle: Button
+    private lateinit var btnAccessibilitySettings: Button
     private lateinit var btnEvdevMonitor: Button
     private lateinit var btnPickDevice: Button
     private lateinit var cbAutoStart: CheckBox
 
     private val handler = Handler(Looper.getMainLooper())
+    private var shizukuPermissionRequested = false
 
     private val userServiceArgs by lazy {
         Shizuku.UserServiceArgs(
@@ -53,6 +58,7 @@ class MainActivity : Activity() {
     }
 
     private val permissionListener = Shizuku.OnRequestPermissionResultListener { _, _ ->
+        syncScreenOffService()
         updateUi()
     }
 
@@ -60,14 +66,19 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        tvAccessibilityStatus = findViewById(R.id.tv_accessibility_status)
         tvShizukuStatus = findViewById(R.id.tv_shizuku_status)
         tvServiceStatus = findViewById(R.id.tv_service_status)
-        btnToggle       = findViewById(R.id.btn_toggle)
+        btnToggle = findViewById(R.id.btn_toggle)
+        btnAccessibilitySettings = findViewById(R.id.btn_accessibility_settings)
         btnEvdevMonitor = findViewById(R.id.btn_evdev_monitor)
-        btnPickDevice   = findViewById(R.id.btn_pick_device)
-        cbAutoStart     = findViewById(R.id.cb_auto_start)
+        btnPickDevice = findViewById(R.id.btn_pick_device)
+        cbAutoStart = findViewById(R.id.cb_auto_start)
 
         btnToggle.setOnClickListener { onToggleClicked() }
+        btnAccessibilitySettings.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
         btnEvdevMonitor.setOnClickListener {
             startActivity(Intent(this, EvdevMonitorActivity::class.java))
         }
@@ -83,6 +94,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        maybeRequestShizukuForEnabledFeature()
+        syncScreenOffService()
         updateUi()
     }
 
@@ -95,27 +108,35 @@ class MainActivity : Activity() {
 
     private fun updateUi() {
         val shizukuRunning = Shizuku.pingBinder()
-        val hasPermission  = shizukuRunning &&
-                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        val serviceRunning = FlashlightService.isRunning
+        val shizukuReady = isShizukuReady()
+        val accessibilityReady = AccessibilityStatus.isVolumeButtonServiceEnabled(this)
+        val prefs = getSharedPreferences(FlashlightService.PREFS_NAME, MODE_PRIVATE)
+        val featureEnabled = prefs.getBoolean(FlashlightService.PREF_ENABLED, false)
+
+        tvAccessibilityStatus.text = if (accessibilityReady)
+            getString(R.string.accessibility_ready)
+        else
+            getString(R.string.accessibility_not_enabled)
 
         tvShizukuStatus.text = when {
             !shizukuRunning -> getString(R.string.shizuku_not_running)
-            !hasPermission  -> getString(R.string.shizuku_no_permission)
+            !shizukuReady   -> getString(R.string.shizuku_no_permission)
             else            -> getString(R.string.shizuku_ready)
         }
 
-        tvServiceStatus.text = if (serviceRunning)
-            getString(R.string.service_active)
-        else
-            getString(R.string.service_inactive)
+        tvServiceStatus.text = when {
+            !featureEnabled -> getString(R.string.service_inactive)
+            accessibilityReady && shizukuReady -> getString(R.string.service_active_full)
+            accessibilityReady -> getString(R.string.service_active_screen_on)
+            shizukuReady -> getString(R.string.service_active_screen_off)
+            else -> getString(R.string.service_waiting_for_accessibility)
+        }
 
-        // Button is only useful when Shizuku is reachable.
-        btnToggle.isEnabled = shizukuRunning
-        btnToggle.text = if (serviceRunning) getString(R.string.btn_stop)
+        btnToggle.text = if (featureEnabled) getString(R.string.btn_stop)
                          else getString(R.string.btn_start)
+        btnEvdevMonitor.isEnabled = shizukuRunning
+        btnPickDevice.isEnabled = shizukuRunning
 
-        val prefs = getSharedPreferences(FlashlightService.PREFS_NAME, MODE_PRIVATE)
         cbAutoStart.isChecked = prefs.getBoolean(FlashlightService.PREF_AUTO_START, false)
     }
 
@@ -151,23 +172,59 @@ class MainActivity : Activity() {
     }
 
     private fun onToggleClicked() {
-        if (!Shizuku.pingBinder()) return
+        val prefs = getSharedPreferences(FlashlightService.PREFS_NAME, MODE_PRIVATE)
+        val enabled = prefs.getBoolean(FlashlightService.PREF_ENABLED, false)
 
-        // If no permission yet, request it — the listener will call updateUi() on result.
-        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-            Shizuku.requestPermission(SHIZUKU_PERMISSION_CODE)
+        if (enabled) {
+            prefs.edit().putBoolean(FlashlightService.PREF_ENABLED, false).apply()
+            stopService(Intent(this, FlashlightService::class.java))
+            handler.postDelayed(::updateUi, 300)
+            updateUi()
             return
         }
 
-        val intent = Intent(this, FlashlightService::class.java)
-        if (FlashlightService.isRunning) {
-            stopService(intent)
+        prefs.edit().putBoolean(FlashlightService.PREF_ENABLED, true).apply()
+
+        val accessibilityReady = AccessibilityStatus.isVolumeButtonServiceEnabled(this)
+        if (!accessibilityReady) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         } else {
-            startForegroundService(intent)
+            maybeRequestShizukuForEnabledFeature()
         }
+
+        syncScreenOffService()
 
         // Service state updates asynchronously; refresh after a short delay.
         handler.postDelayed(::updateUi, 300)
+        updateUi()
+    }
+
+    private fun syncScreenOffService() {
+        val prefs = getSharedPreferences(FlashlightService.PREFS_NAME, MODE_PRIVATE)
+        val intent = Intent(this, FlashlightService::class.java)
+        if (prefs.getBoolean(FlashlightService.PREF_ENABLED, false) && isShizukuReady()) {
+            startForegroundService(intent)
+        } else {
+            stopService(intent)
+        }
+    }
+
+    private fun isShizukuReady(): Boolean {
+        return Shizuku.pingBinder() &&
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun maybeRequestShizukuForEnabledFeature() {
+        val featureEnabled = getSharedPreferences(FlashlightService.PREFS_NAME, MODE_PRIVATE)
+            .getBoolean(FlashlightService.PREF_ENABLED, false)
+        if (!featureEnabled) return
+        if (!AccessibilityStatus.isVolumeButtonServiceEnabled(this)) return
+        if (shizukuPermissionRequested) return
+        if (Shizuku.pingBinder() &&
+            Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            shizukuPermissionRequested = true
+            Shizuku.requestPermission(SHIZUKU_PERMISSION_CODE)
+        }
     }
 
     companion object {

@@ -33,7 +33,19 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Reads raw volume button evdev events to toggle the camera flashlight" />
+                android:value="Reads raw volume button evdev events while the screen is off to toggle the camera flashlight" />
+        </service>
+
+        <service
+            android:name=".VolumeButtonAccessibilityService"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/volume_button_accessibility_service" />
         </service>
 
         <!--

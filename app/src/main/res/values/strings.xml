@@ -1,14 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">volume-flashlight</string>
-    <string name="notification_text">Listening for volume-down long press</string>
-    <string name="shizuku_not_running">Shizuku is not running</string>
-    <string name="shizuku_no_permission">Shizuku permission required — tap Start to grant</string>
-    <string name="shizuku_ready">Shizuku ready</string>
-    <string name="service_active">Flashlight toggle: Active</string>
+    <string name="notification_text">Listening while the screen is off</string>
+    <string name="accessibility_ready">Accessibility ready for screen-on use</string>
+    <string name="accessibility_not_enabled">Enable accessibility for screen-on use</string>
+    <string name="accessibility_service_description">Hold volume down to toggle the flashlight while the screen is on.</string>
+    <string name="accessibility_service_summary">Consumes volume-down while active so the system volume is not lowered.</string>
+    <string name="shizuku_not_running">Shizuku is not running; screen-off fallback unavailable</string>
+    <string name="shizuku_no_permission">Shizuku permission required for screen-off fallback</string>
+    <string name="shizuku_ready">Shizuku ready for screen-off fallback</string>
+    <string name="service_active_screen_on">Flashlight toggle: Active for screen-on use</string>
+    <string name="service_active_screen_off">Flashlight toggle: Active for screen-off use</string>
+    <string name="service_active_full">Flashlight toggle: Active for screen on and off</string>
+    <string name="service_waiting_for_accessibility">Flashlight toggle: Enable accessibility or Shizuku</string>
     <string name="service_inactive">Flashlight toggle: Inactive</string>
     <string name="btn_start">Start</string>
     <string name="btn_stop">Stop</string>
+    <string name="btn_accessibility_settings">Accessibility settings</string>
     <string name="btn_evdev_monitor">Evdev Monitor</string>
     <string name="btn_pick_device">Pick input device</string>
     <string name="cb_auto_start">Start on boot</string>
