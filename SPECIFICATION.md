@@ -12,7 +12,7 @@ The app should be as light on resources & battery as possible.
 
 The app is split across two main input paths:
 
-1. **Accessibility service** — screen-on key filtering, consumes volume-down before normal volume handling.
+1. **Accessibility service** — screen-on key filtering, consumes volume-down before normal volume handling, then manually lowers volume for short presses.
 2. **Shizuku UserService process** — screen-off fallback that reads raw evdev events from `/dev/input/`.
 
 The privileged process blocks on a `read()` syscall, so there is no polling and no wasted CPU. Communication back to the app process uses a Binder callback.
@@ -92,7 +92,8 @@ Long-press threshold is defined as a constant (default 500 ms) in this class.
 #### `VolumeButtonAccessibilityService`
 
 - Receives global key events via Android accessibility key filtering.
-- Consumes `KEYCODE_VOLUME_DOWN` while the feature is enabled so the system does not lower the volume.
+- Consumes `KEYCODE_VOLUME_DOWN` while the feature is enabled so long presses do not lower the volume.
+- Manually lowers the suggested audio stream if the key is released before the long-press threshold.
 - Starts a 500 ms timer on key down and toggles the flashlight if the key is still held.
 - Only handles screen-on use; Android does not deliver these key events to accessibility services while the screen is off.
 
@@ -123,7 +124,7 @@ Long-press threshold is defined as a constant (default 500 ms) in this class.
 
 | Scenario | Behavior |
 |---|---|
-| Screen on | Accessibility service handles volume-down and consumes it before normal volume handling |
+| Screen on | Accessibility service consumes volume-down, manually lowers volume on short press, and toggles flashlight on long press |
 | Screen off | Foreground service binds Shizuku and uses evdev fallback |
 | App process killed | Shizuku UserService stays alive; reconnects on next service start |
 | Shizuku not running | `FlashlightService` fails to bind and posts a user-visible error notification |

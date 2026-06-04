@@ -1,6 +1,7 @@
 package com.nulldev.volumeflashlight
 
 import android.accessibilityservice.AccessibilityService
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -15,6 +16,7 @@ class VolumeButtonAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val vibrator by lazy { getSystemService(Vibrator::class.java) }
     private val powerManager by lazy { getSystemService(PowerManager::class.java) }
+    private val audioManager by lazy { getSystemService(AudioManager::class.java) }
     private var flashlightManager: FlashlightManager? = null
     private var volumeDownHeld = false
     private var longPressTriggered = false
@@ -58,6 +60,7 @@ class VolumeButtonAccessibilityService : AccessibilityService() {
             KeyEvent.ACTION_UP -> {
                 volumeDownHeld = false
                 handler.removeCallbacks(longPressRunnable)
+                if (!longPressTriggered) lowerVolume()
                 return true
             }
         }
@@ -74,6 +77,14 @@ class VolumeButtonAccessibilityService : AccessibilityService() {
         vibrator.vibrate(
             VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE),
             VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ACCESSIBILITY)
+        )
+    }
+
+    private fun lowerVolume() {
+        audioManager.adjustSuggestedStreamVolume(
+            AudioManager.ADJUST_LOWER,
+            AudioManager.USE_DEFAULT_STREAM_TYPE,
+            AudioManager.FLAG_SHOW_UI
         )
     }
 }

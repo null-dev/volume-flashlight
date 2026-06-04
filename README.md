@@ -18,7 +18,7 @@ Because accessibility key filtering only works while the screen is on, the app c
 
 - **Long press** volume-down to toggle flashlight (500 ms threshold)
 - **Haptic feedback** on toggle
-- **Screen-on volume protection** — accessibility consumes volume-down so the system volume is not lowered
+- **Screen-on volume protection** — accessibility consumes long presses so the system volume is not lowered, while short presses still lower volume normally
 - **Screen-off fallback** — Shizuku/evdev can still listen when accessibility key filtering is unavailable
 - **Auto-detect** the volume button input device via `/proc/bus/input/devices`
 - **Manual device picker** for phones where auto-detect fails
@@ -33,6 +33,6 @@ Because accessibility key filtering only works while the screen is on, the app c
 4. Optional: install/start Shizuku and grant permission for screen-off toggling and the Evdev Monitor.
 5. Optionally enable **Start on boot**.
 
-While the app is active and accessibility is enabled, volume-down is reserved for the flashlight shortcut while the screen is on. Use volume-up or the system volume panel for normal volume adjustments.
+While the app is active and accessibility is enabled, short volume-down presses still lower volume while long presses toggle the flashlight.
 
 If screen-off toggling doesn't respond, open the **Evdev Monitor**, hold the volume-down button, and note which device fires `KEY_VOLUMEDOWN` events. Then use **Pick input device** to select it manually.
