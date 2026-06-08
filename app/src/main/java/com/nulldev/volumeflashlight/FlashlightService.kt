@@ -47,6 +47,14 @@ class FlashlightService : Service() {
     @Volatile private var restoring = false
     private var restoreThread: Thread? = null
 
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        updateInputSource()
+    }
+
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        disconnectShizuku(destroy = false)
+    }
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -123,6 +131,8 @@ class FlashlightService : Service() {
         isRunning = true
         flashlightManager = FlashlightManager(this)
         startForegroundWithNotification()
+        Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+        Shizuku.addBinderDeadListener(binderDeadListener)
         registerReceiver(
             screenReceiver,
             IntentFilter().apply {
@@ -137,6 +147,8 @@ class FlashlightService : Service() {
         super.onDestroy()
         isRunning = false
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
+        Shizuku.removeBinderReceivedListener(binderReceivedListener)
+        Shizuku.removeBinderDeadListener(binderDeadListener)
         disconnectShizuku(destroy = true)
         flashlightManager.release()
     }
@@ -179,7 +191,6 @@ class FlashlightService : Service() {
     private fun connectShizuku() {
         if (shizukuBound) return
         if (!Shizuku.pingBinder()) {
-            stopSelf()
             return
         }
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
